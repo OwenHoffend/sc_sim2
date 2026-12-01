@@ -1,4 +1,7 @@
 import numpy as np
+from COOPT.branch_and_bound_multi_output import branch_and_bound_opt_multi_output
+from COOPT.branch_and_bound_multi_output_v2 import branch_and_bound_opt_multi_output_v2
+from COOPT.branch_and_bound_multi_output_v2_parallel import branch_and_bound_opt_multi_output_v2_multithread
 from sim.Util import int_array
 from sim.circs.circs import Circ, PTM_Circ
 from CAP.sat import *
@@ -10,13 +13,18 @@ def COOPT(
     circ: Circ, 
     Cout, 
     rounding_strategy="increase",
+
+    #specific to rounding strategy "increase"
+    approx_higher_order_marginals=True,
+    highest_marginal_to_keep = 2,
+
+    #specific to the rounding strategy "force"
+    num_consts_to_use=None, #uses circ.nc if None
+
     area_strategy="SEM", #SEM, branch
-    num_consts_to_use=None, #when using "force" mode; uses circ.nc if None
     return_required_consts=False,
     return_only_row_DVs=False, 
     return_only_Ks=False, 
-    approx_higher_order_marginals=False,
-    highest_marginal_to_keep = 2,
 ):
     #-- STEP 1: Check if the matrix is satisfiable --
     m, _ = Cout.shape
@@ -37,71 +45,66 @@ def COOPT(
 
     Pw = W / 2 ** circ.nc #<--- This is the weight matrix
 
+    Q = get_Q(m, lsb='right')
+    Q_inv = np.linalg.inv(Q)
     row_mvs = np.empty((2 ** circ.nv, 2 ** m))
     for i in range(2 ** circ.nv):
-        row_mvs[i, :] = get_PTV(Cout, Pw[i, :], lsb='right', mv_only=True)
-
-    #apply mask to row_mvs_masked
-    #we only care about having exact precision on MV entries representing 1st and 2nd order marginals 
-    if approx_higher_order_marginals:
-        for k, Dk, in enumerate(get_D(m)):
-            #maximum marginal size to consider, 
-            # higher marginals are rounded to the precision of the lower ones
-            if len(Dk) > highest_marginal_to_keep: 
-                row_mvs[:, k] = 0
+        #row_mvs[i, :] = get_PTV(Cout, Pw[i, :], lsb='right', mv_only=True)
+        row_mvs[i, :] = np.round(np.clip(Q @ get_DV_via_copula(Cout, Pw[i, :]), 0, 1), 15)
 
     #-- STEP 3: Determine the number of required constant inputs -- 
     num_required_consts = 0
     row_dvs = np.zeros_like(row_mvs)
     if rounding_strategy == "increase":
-        #Determine the number of constant inputs required
-        #There's probably a more intelligent algorithm than this, but it works
-        row_mvs_int = row_mvs * (2 ** num_required_consts)
+        #FIXME: This method is currently broken when using get_DV_via_copula because 
+        #the MVs produced by the solver always use many bits of the precision range
+
+        row_mvs_masked = row_mvs.copy() #Masked is used just to determine the number of constants required
+
+        #we only care about having exact precision on MV entries representing 1st and 2nd order marginals 
+        if approx_higher_order_marginals:
+            for k, Dk, in enumerate(get_D(m)):
+                #maximum marginal size to consider, 
+                # higher marginals are rounded to the precision of the lower ones
+                if len(Dk) > highest_marginal_to_keep: 
+                    row_mvs_masked[:, k] = 0
+
+        row_mvs_int = row_mvs_masked * (2 ** num_required_consts)
         err_thresh = 1e-3
         while not np.allclose(np.round(row_mvs_int), row_mvs_int, atol=err_thresh):
             num_required_consts += 1
-            row_mvs_int = row_mvs * 2 ** num_required_consts
-        print("Num consts required before increasing precision: ", num_required_consts)
-
-        #After determining the correct precision to not lose probability/correlation information
-        #approximate the other marginal probabilities at the reduced precision
-        #FIXME: May need to check that the rounded MVs still obey the FH bounds
-        #For now, just retry and slightly increase the precision until the constraints are satisfied
-        increase_precision = False
-        while True:
-            row_mvs_rounded = round_prec(row_mvs, num_required_consts)
-            Q = get_Q(m, lsb='right')
-            Q_inv = np.linalg.inv(Q)
-            
-            for i in range(2 ** circ.nv):
-                row_dvs[i, :] = Q_inv @ row_mvs_rounded[i, :]
-
-                #ensure stochastic equivalence and correlation optimality
-                if not np.all(get_Px_from_v(row_dvs[i, :]) == Pw[i, :]):
-                    increase_precision = True
-                    break
-                #if not np.all(get_C_from_v(row_dvs[i, :]) == Cout):
-                #    increase_precision = True
-                #    break
-                if not np.sum(row_dvs[i, :]) == 1:
-                    increase_precision = True
-                    break
-                if not np.all(0 <= row_dvs[i, :]) and np.all(row_dvs[i, :] <= 1):
-                    increase_precision = True
-                    break
-            if not increase_precision:
-                break
-            increase_precision = False
-            num_required_consts += 1
+            row_mvs_int = row_mvs_masked * 2 ** num_required_consts
     elif rounding_strategy == "force":
         #In this rounding strategy, the number of constant inputs is forced to be a specified value
-        if num_constants_to_use is None:
-            num_constants_to_use = circ.nc
-        pass
+        if num_consts_to_use is None:
+            num_consts_to_use = circ.nc
+        num_required_consts = num_consts_to_use
     else:
         raise ValueError("Invalid rounding strategy")
 
-    print("Number of final constant inputs: ", num_required_consts)
+    #Approximate the other marginal probabilities at the reduced precision
+    increase_consts = False
+    while True:
+        row_mvs_rounded = round_prec(row_mvs, num_required_consts)
+        for i in range(2 ** circ.nv):
+            row_dvs[i, :] = Q_inv @ row_mvs_rounded[i, :]
+
+            #ensure stochastic equivalence
+            if not np.all(get_Px_from_v(row_dvs[i, :]) == Pw[i, :]):
+                raise ValueError("DV is not SE")
+            if not np.sum(row_dvs[i, :]) == 1:
+                increase_consts = True
+                #raise ValueError("DV does not sum to 1")
+            if not np.all(0 <= row_dvs[i, :]) and np.all(row_dvs[i, :] <= 1):
+                increase_consts = True
+                #raise ValueError("Invalid value in DV")
+        if increase_consts:
+            increase_consts = False
+            num_required_consts += 1
+        else:
+            break
+
+    print("Number of constant inputs required: ", num_required_consts)
     if return_required_consts:
         return num_required_consts
 
@@ -112,11 +115,11 @@ def COOPT(
         return row_dv_ints
 
     #-- STEP 4: Synthesize the circuit from the rounded correlation-optimal PTM --
-    SEMs = np.empty((circ.m, 2 ** circ.nv, 2 ** num_required_consts), dtype=np.bool_)
     if area_strategy == "SEM":
         #Generate a DV for each row based on the weight probabilities
         #from this, sample the exact bit sequences required for each row
         #TODO: This implementation will likely benefit from caching
+        SEMs = np.empty((circ.m, 2 ** circ.nv, 2 ** num_required_consts), dtype=np.bool_)
         Bm = B_mat(m, lsb='right')
         for i in range(2 ** circ.nv):
             row_dv_int = row_dv_ints[i, :]
@@ -130,7 +133,8 @@ def COOPT(
                 SEMs[:, i, row_idx:row_idx+num] = tiled.T
                 row_idx += num
     elif area_strategy == "branch":
-        pass
+        #SEMs = branch_and_bound_opt_multi_output_v2_multithread(row_dv_ints)
+        SEMs = branch_and_bound_opt_multi_output_v2(row_dv_ints)
     else:
         raise ValueError("Invalid area strategy")
 

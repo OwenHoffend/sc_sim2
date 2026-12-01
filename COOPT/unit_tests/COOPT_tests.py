@@ -84,10 +84,11 @@ def COOPT_example_2output(): #TODO convert to unit test
     Cin = np.ones((c.nv, c.nv))
     #Cin = 0.5 * np.identity(c.m) + 0.5 * (-np.ones((c.m, c.m)) + 2 * np.identity(c.m))
     #Cin = 2 * np.identity(c.nv) - np.ones((c.nv, c.nv))
-    Cout = np.ones((c.m, c.m))
+    #Cout = np.ones((c.m, c.m))
+    Cout = np.identity(c.m,)
     #Cout = 0.5 * np.identity(c.m) + 0.5 * (-np.ones((c.m, c.m)) + 2 * np.identity(c.m))
     #Cout = 2 * np.identity(c.m) - np.ones((c.m, c.m))
-    circ_opt = COOPT(c, Cout)
+    circ_opt = COOPT(c, Cout, area_strategy="branch")
     sim_result_opt = sim_circ_PTM(circ_opt, ds, Cin, validate=False)
     sim_result_original = sim_circ_PTM(c, ds, Cin, validate=False)
     original_scc_array = sim_result_original.scc_array(0, 1)
@@ -112,23 +113,17 @@ def COOPT_example_3output(): #TODO convert to unit test
     Cin = np.eye(circ.nv)
     #Cin = np.ones((c.nv, c.nv))
     Cout = np.array([
-        [1, 0, 0],
-        [0, 1, 0],
-        [0, 0, 1]
+        [1, 0.5, 0.5],
+        [0.5, 1, 0.5],
+        [0.5, 0.5, 1]
     ])
     #Cout = np.ones((c.m, c.m))
-    circ_opt = COOPT(circ, Cout, approx_higher_order_marginals=True)
+    circ_opt = COOPT(circ, Cout, rounding_strategy="increase")
 
     #Basic area analysis
     Mf_opt = circ_opt.get_PTM()
     cost_opt = espresso_get_SOP_area(Mf_opt)
     print(cost_opt)
-
-    #row_ptv_ints = COOPT(circ, Cout, return_only_row_DVs=True, approx_higher_order_marginals=True)
-    #Ks_opt = branch_and_bound_opt_multi_output_v2(row_ptv_ints)
-
-    Ks = COOPT(circ, Cout, return_only_Ks=True, approx_higher_order_marginals=False)
-    Ks_opt = joint_COOPT_area_genetic(Ks, num_gens = 1000, pop_size = 100)
 
     sim_result_original = sim_circ_PTM(circ, ds, Cin, validate=False)
     sim_result_opt = sim_circ_PTM(circ_opt, ds, Cin, validate=False)
@@ -141,10 +136,12 @@ def COOPT_example_3output(): #TODO convert to unit test
     for ax, (out1, out2) in zip(axes, pairs):
         orig_corr = sim_result_original.scc_array(out1, out2)
         opt_corr = sim_result_opt.scc_array(out1, out2)
+        print("Avg original corr: ", np.mean(orig_corr))
+        print("Avg opt corr: ", np.mean(opt_corr))
         for values, label, color in zip(
             [orig_corr, opt_corr], ["Original", "Optimized"], colors
         ):
-            ax.hist(values, bins=bins, range=(-1, 1), alpha=0.7, label=label, color=color)
+            ax.hist(values, bins=bins, range=(-1, 1), label=label, color=color)
         ax.set_title(f"SCC of Z{out1+1} and Z{out2+1}")
         ax.set_xlabel("SCC")
         ax.set_xlim(-1.1, 1.1)

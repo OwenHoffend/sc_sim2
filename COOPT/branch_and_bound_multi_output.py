@@ -272,10 +272,10 @@ def branch_and_bound_opt_multi_output(V: np.ndarray, iter_limit: int = 1000000) 
         N = stk.pop()
         L = find_largest_valid_cubes(N, vcubes, ccubes_by_size)
 
-        print("Iteration problem vector:")
-        for pv in N.pm:
-            print(pv.p)
-        pass
+        #print("Iteration problem vector:")
+        #for pv in N.pm:
+        #    print(pv.p)
+        #pass
 
         while len(L) > 0:
             C = L.pop()
