@@ -118,7 +118,7 @@ def COOPT_example_3output(): #TODO convert to unit test
         [0.5, 0.5, 1]
     ])
     #Cout = np.ones((c.m, c.m))
-    circ_opt = COOPT(circ, Cout, rounding_strategy="increase")
+    circ_opt = COOPT(circ, Cout, rounding_strategy="increase", area_strategy="branch")
 
     #Basic area analysis
     Mf_opt = circ_opt.get_PTM()

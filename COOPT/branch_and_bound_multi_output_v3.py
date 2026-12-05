@@ -5,9 +5,12 @@ from CAP.PTV import get_Q, get_row_MVs_from_SEMs
 import time
 import heapq
 from itertools import count
+import sympy as sp
+
+#This version is an attempt to use symbolic algebra to improve the performance of the branch and bound algorithm
 
 class Cube:
-    def __init__(self, n: int, mask: int, bits: int):
+    def __init__(self, n: int, mask: int, bits: int, vc = "v"):
         self.n = n #total number of variables
         self.mask = mask # 1 means the variable is specified
         self.bits = bits # values of the specified variables
@@ -25,6 +28,19 @@ class Cube:
         self.cover_mask = cover_mask
         self.cover_bool_array = mask_to_bool_array(cover_mask, 1 << self.n)
 
+        #Symbolic expression of Cube
+        symbs = sp.symbols(" ".join(["{}{}".format(vc, i) for i in range(n)]))
+        expr = sp.true
+        mmask = 1
+        for i in range(self.n):
+            if self.mask & mmask:
+                symb = symbs[i]
+                if not self.bits & mmask:
+                    symb = sp.Not(symb)
+                expr = sp.And(expr, symb)
+            mmask <<= 1
+        self.expr = expr
+
     def covers(self, point: int) -> bool:
         return (self.cover_mask & point) == self.cover_mask
 
@@ -39,6 +55,9 @@ class CubePairMulti:
         self.score = vcube.size * ccube.size * output_mask.bit_count()
         self.lit_count = vcube.mask.bit_count() + ccube.mask.bit_count()
         self.weight_update = vcube.cover_bool_array * ccube.size
+
+        #Symbolic expression of the cube
+        self.expr = sp.And(self.vcube.expr, self.ccube.expr)
 
     def overlaps(self, other: "CubePairMulti") -> bool:
         return (self.vcube.cover_mask & other.vcube.cover_mask) != 0 \
@@ -74,23 +93,6 @@ def convert_cube_pairs_to_SEMs(cube_pairs: list[CubePairMulti], nv: int, nc: int
             vmask <<= 1
     return SEMs
 
-#TODO: Why doesn't this work
-def update_SEMs(SEMs: list[np.ndarray], cube: CubePairMulti, nv: int, nc: int, m: int) -> list[np.ndarray]:
-    vmask = 1
-    for v_idx in range(2 ** nv):
-        if vmask & cube.vcube.cover_mask:
-            cmask = 1
-            for c_idx in range(2 ** nc):
-                if cmask & cube.ccube.cover_mask:
-                    omask = 1
-                    for o_idx in range(m):
-                        if omask & cube.output_mask:
-                            SEMs[o_idx][v_idx, c_idx] = True
-                        omask <<= 1
-                cmask <<= 1
-        vmask <<= 1
-    return SEMs
-
 def get_problem_matrix_from_DV(V: np.ndarray) -> np.ndarray:
     nv = clog2(V.shape[0], as_python_int=True)
     m = clog2(V.shape[1], as_python_int=True)
@@ -119,16 +121,20 @@ def get_row_MVs_from_SEMs_efficient(Ks: list[np.ndarray]) -> np.ndarray:
         P[:, i] = np.sum(K_anded, axis=1)
     return P
 
+def get_row_MVs_from_exprs(exprs: list[sp.Expr]) -> np.ndarray:
+    pass
+
 class Node:
-    def __init__(self, pm: np.ndarray, cube_set: list[CubePairMulti], nv: int, nc: int, m: int):
+    def __init__(self, pm: np.ndarray, nv: int, nc: int, m: int):
         self.nv = nv
         self.nc = nc
         self.m = m
         self.initial_pm = pm
         self.pm = pm
-        self.cube_set = cube_set
-        #self.Ks = convert_cube_pairs_to_SEMs(cube_set, nv, nc, m)
-        self.lit_count = sum([cs.lit_count for cs in cube_set]) if cube_set != [] else 0
+        self.cube_set = []
+        self.lit_count = 0
+
+        self.exprs = [sp.false for _ in range(m)]
 
     def overlaps(self, other: CubePairMulti) -> bool:
         if self.cube_set == []:
@@ -140,6 +146,12 @@ class Node:
 
     def add_cube(self, cube: CubePairMulti) -> int: #returns a score value for the new cube
         new_cube_set = self.cube_set + [cube, ]
+        new_exprs = copy.copy(self.exprs) #New nodes are made with a shallow copy elsewhere, but expressions specifically seem to require one additional layer of copying
+        omask = 1
+        for i in range(self.m):
+            if omask & cube.output_mask:
+                new_exprs[i] = sp.Or(new_exprs[i], cube.expr)
+            omask <<= 1
 
         #FIXME: this is incredibly slow, need a better way to do it!
         new_Ks = convert_cube_pairs_to_SEMs(new_cube_set, self.nv, self.nc, self.m)
@@ -150,12 +162,11 @@ class Node:
             return -1
 
         delta_pm = self.pm - new_pm
-        #assert np.all(delta_pm_cool == delta_pm)
         score = np.sum(delta_pm)
 
         self.pm = new_pm
         self.cube_set = new_cube_set
-        #self.Ks = new_Ks
+        self.exprs = new_exprs
         self.lit_count = sum([cs.lit_count for cs in self.cube_set]) if self.cube_set != [] else 0
 
         return score
@@ -223,13 +234,13 @@ def reverse_bits(x: int, n: int) -> int:
 
     return result
 
-def get_unique_cubes(n: int) -> list[Cube]:
+def get_unique_cubes(n: int, vc = "v") -> list[Cube]:
     cubes = []
     for mask in range(1 << n):
         num_cubes = 1 << mask.bit_count() #number of cubes with this mask
         for cube in range(num_cubes):
             bits = scatter_bits(cube, mask)
-            new_cube = Cube(n, mask, bits)
+            new_cube = Cube(n, mask, bits, vc = vc)
             cubes.append(new_cube)
             #print(new_cube)
     return cubes
@@ -306,20 +317,20 @@ def find_new_nodes(node: Node, vcubes: list[Cube], ccubes_by_size: dict) -> list
     return [node for _, _, node in top_nodes]
 
 #This is the part of the code that corresponds directly to [Qian, 2017]
-def branch_and_bound_opt_multi_output_v2(V: np.ndarray, iter_limit: int = 400000) -> list[np.ndarray]:
+def branch_and_bound_opt_multi_output_v3(V: np.ndarray, iter_limit: int = 400000) -> list[np.ndarray]:
     nv = clog2(V.shape[0], as_python_int=True)
     nc = clog2(np.sum(V[0, :]), as_python_int=True)
     m = clog2(V.shape[1], as_python_int=True)
 
     initial_pm = get_problem_matrix_from_DV(V)
 
-    N = Node(initial_pm, [], nv, nc, m)
-    N_best = Node(initial_pm, [], nv, nc, m)
+    N = Node(initial_pm, nv, nc, m)
+    N_best = Node(initial_pm, nv, nc, m)
     n0 = np.inf
     stk = [N, ]
 
-    vcubes = get_unique_cubes(nv)
-    ccubes = get_unique_cubes(nc)
+    vcubes = get_unique_cubes(nv, vc = "v")
+    ccubes = get_unique_cubes(nc, vc = "c")
 
     ccubes_by_size = {}
     for ccube in ccubes:

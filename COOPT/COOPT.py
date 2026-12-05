@@ -2,6 +2,8 @@ import numpy as np
 from COOPT.branch_and_bound_multi_output import branch_and_bound_opt_multi_output
 from COOPT.branch_and_bound_multi_output_v2 import branch_and_bound_opt_multi_output_v2
 from COOPT.branch_and_bound_multi_output_v2_parallel import branch_and_bound_opt_multi_output_v2_multithread
+from COOPT.branch_and_bound_multi_output_v3 import branch_and_bound_opt_multi_output_v3
+from COOPT.branch_and_bound_single_output_v4 import branch_and_bound_opt_multi_output_v4
 from sim.Util import int_array
 from sim.circs.circs import Circ, PTM_Circ
 from CAP.sat import *
@@ -134,7 +136,7 @@ def COOPT(
                 row_idx += num
     elif area_strategy == "branch":
         #SEMs = branch_and_bound_opt_multi_output_v2_multithread(row_dv_ints)
-        SEMs = branch_and_bound_opt_multi_output_v2(row_dv_ints)
+        SEMs = branch_and_bound_opt_multi_output_v4(row_dv_ints)
     else:
         raise ValueError("Invalid area strategy")
 
