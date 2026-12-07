@@ -112,12 +112,13 @@ def COOPT_example_3output(): #TODO convert to unit test
     ds = dataset_uniform(1000, circ.nv)
     Cin = np.eye(circ.nv)
     #Cin = np.ones((c.nv, c.nv))
-    Cout = np.array([
-        [1, 0.5, 0.5],
-        [0.5, 1, 0.5],
-        [0.5, 0.5, 1]
-    ])
-    #Cout = np.ones((c.m, c.m))
+    #Cout = np.array([
+    #    [1, 0.5, 0.5],
+    #    [0.5, 1, 0.5],
+    #    [0.5, 0.5, 1]
+    #])
+    #Cout = np.ones((circ.m, circ.m))
+    Cout = np.eye(circ.m)
     circ_opt = COOPT(circ, Cout, rounding_strategy="increase", area_strategy="branch")
 
     #Basic area analysis

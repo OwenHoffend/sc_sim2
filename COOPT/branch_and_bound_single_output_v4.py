@@ -1,7 +1,7 @@
 import numpy as np
 import copy
 from sim.Util import clog2
-from CAP.PTV import get_Q, get_row_MVs_from_SEMs
+from CAP.PTV import get_Q
 import time
 import heapq
 from itertools import count
@@ -27,6 +27,7 @@ class Cube:
         self.idx = np.flatnonzero(self.cover_bool_array) #indices of covered minterms, used by Node.score_cube
         self.idx_col = self.idx[:, None] #same, as a column, so pat[v.idx_col, c.idx] selects the cube's region
         self.offsets = np.arange(self.idx.size)[:, None] #row numbers within the region, for the histogram
+        self.key = (mask, bits)
 
     def covers(self, point: int) -> bool:
         return (self.cover_mask & point) == self.cover_mask
@@ -42,6 +43,7 @@ class CubePairMulti:
         self.score = vcube.size * ccube.size * output_mask.bit_count()
         self.lit_count = vcube.mask.bit_count() + ccube.mask.bit_count()
         self.weight_update = vcube.cover_bool_array * ccube.size
+        self.key = (vcube.key, ccube.key, output_mask) #tuple keys can't collide; concatenated strings can (e.g. '1010101')
 
     def overlaps(self, other: "CubePairMulti") -> bool:
         return (self.vcube.cover_mask & other.vcube.cover_mask) != 0 \
@@ -74,25 +76,6 @@ def convert_cube_pairs_to_SEMs(cube_pairs: list[CubePairMulti], nv: int, nc: int
             vmask <<= 1
     return SEMs
 
-#No longer used by Node (see Node.pat / Node.score_cube). It "didn't work" because it writes
-#into SEMs in place: find_new_nodes uses copy.copy(node), so the parent and every candidate
-#child shared the same arrays, and each tested cube leaked into all of them.
-def update_SEMs(SEMs: list[np.ndarray], cube: CubePairMulti, nv: int, nc: int, m: int) -> list[np.ndarray]:
-    vmask = 1
-    for v_idx in range(2 ** nv):
-        if vmask & cube.vcube.cover_mask:
-            cmask = 1
-            for c_idx in range(2 ** nc):
-                if cmask & cube.ccube.cover_mask:
-                    omask = 1
-                    for o_idx in range(m):
-                        if omask & cube.output_mask:
-                            SEMs[o_idx][v_idx, c_idx] = True
-                        omask <<= 1
-                cmask <<= 1
-        vmask <<= 1
-    return SEMs
-
 def get_problem_matrix_from_DV(V: np.ndarray) -> np.ndarray:
     nv = clog2(V.shape[0], as_python_int=True)
     m = clog2(V.shape[1], as_python_int=True)
@@ -104,22 +87,6 @@ def get_problem_matrix_from_DV(V: np.ndarray) -> np.ndarray:
         P[i, :] = Q @ V[i, :]
 
     return P[:, 1:]
-
-def get_row_MVs_from_SEMs_efficient(Ks: list[np.ndarray]) -> np.ndarray:
-    m = len(Ks)
-    nv2 = Ks[0].shape[0]
-    nc2 = Ks[0].shape[1]
-    P = np.empty((nv2, 2 ** m))
-
-    for i in range(2 ** m):
-        K_anded = np.ones((nv2, nc2), dtype=np.bool_)
-        mask = 1
-        for j in range(m):
-            if mask & i:
-                K_anded = np.bitwise_and(K_anded, Ks[j])
-            mask <<= 1
-        P[:, i] = np.sum(K_anded, axis=1)
-    return P
 
 def _pattern_dtype(m: int):
     return np.uint8 if m <= 8 else (np.uint16 if m <= 16 else np.uint32)
@@ -138,9 +105,8 @@ def conj_delta_matrix(m: int, a: int) -> np.ndarray:
     """D[z, S-1] = [(z|a) contains S] - [z contains S], for S = 1 .. 2^m - 1.
 
     If H[v, z] counts the points of a cube's region in row v whose current output
-    pattern is z, then H @ D is the increase in every conjunction count
-    (the columns of get_row_MVs_from_SEMs_efficient(...)[:, 1:]) caused by OR-ing
-    output mask a into that region."""
+    pattern is z, then H @ D is the increase in every conjunction count caused by OR-ing
+    the output mask a into that region."""
     D = _DELTA_CACHE.get((m, a))
     if D is None:
         z = np.arange(1 << m)[:, None]
@@ -157,10 +123,17 @@ class Node:
         self.initial_pm = pm
         self.pm = pm
         self.cube_set = cube_set
+        #frozenset, replaced (never modified) in add_cube, because copy.copy shares attributes with the parent
+        self.cube_key_set = frozenset(c.key for c in cube_set)
         #Output-pattern truth table of the current cube set. Arrays are never modified
         #in place, because find_new_nodes shares them between nodes via copy.copy.
         self.pat = cube_pairs_to_patterns(cube_set, nv, nc, m)
         self.lit_count = sum([cs.lit_count for cs in cube_set]) if cube_set != [] else 0
+
+        self.c_used_mask = 0
+        for c in cube_set:
+            self.c_used_mask |= c.ccube.mask
+        #Since constants are interchangeable, only assign constants in order c0, c1, .... Cubes that don't respect this ordering are considered duplicate.
 
     def overlaps(self, other: CubePairMulti) -> bool:
         if self.cube_set == []:
@@ -169,6 +142,11 @@ class Node:
             if pair.overlaps(other):
                 return True
         return False
+
+    #def seen_candidate_node_before(self, cube: CubePairMulti) -> bool:
+    #    test_set = set(self.cube_key_set)
+    #    test_set.add(cube)
+    #    return test_set in _CUBE_SET_CACHE
 
     def score_cube(self, cube: CubePairMulti):
         """Score a candidate cube without changing the node.
@@ -205,6 +183,9 @@ class Node:
         self.pat = new_pat
         self.cube_set = self.cube_set + [cube, ]
         self.lit_count = self.lit_count + cube.lit_count
+
+        self.c_used_mask |= cube.ccube.mask
+        self.cube_key_set = self.cube_key_set | {cube.key} #new frozenset; the parent's is left unchanged
 
         return score
 
@@ -327,15 +308,24 @@ def find_new_nodes(node: Node, vcubes: list[Cube], ccubes_by_size: dict) -> list
         while current_multiplicity <= max_multiplicity:
             proj = bool_array_to_mask(w >= current_multiplicity) #These are all the weights that have at least this multiplicity
             new_vcubes = []
+
+            #Only consider ccubes that respect variable assignment ordering c0, c1, c2,....
+            #this removes a huge number of duplicates
+            candidate_ccubes = []
+            for ccube in ccubes_by_size[current_multiplicity]:
+                new = ccube.mask & ~node.c_used_mask
+                k, t = node.c_used_mask.bit_count(), new.bit_count()
+                if new == (((1 << t) - 1) << k) and (ccube.bits & new) == new: #right hand condition enforces that the new constants are always positive
+                    candidate_ccubes.append(ccube)
+
             for vcube in vcubes_under_consideration:
                 if vcube.covers(proj):
                     new_vcubes.append(vcube)
-                    for ccube in ccubes_by_size[current_multiplicity]:
+                    for ccube in candidate_ccubes:
                         cube_pair = CubePairMulti(vcube, ccube, output_mask)
 
                         if node.overlaps(cube_pair):
                             continue
-
 
                         res = node.score_cube(cube_pair) #scores without building a node
                         if res is None: #cube is not valid
@@ -380,9 +370,16 @@ def branch_and_bound_opt_multi_output_v4(V: np.ndarray, iter_limit: int = 400000
         else:
             ccubes_by_size[sz].append(ccube)
 
+    seen = set() #cube sets already expanded in THIS run (a module-level set would carry over between runs)
     iter_ctr = 0
     timer = time.time()
+    elapsed_timer = time.time()
     while stk != []:
+        N = stk.pop(0) #stk.pop() --> DFS. stk.pop(0) --> BFS
+        if N.cube_key_set in seen: #same cube set reached in a different order: identical subtree
+            continue
+        seen.add(N.cube_key_set)
+
         if iter_ctr % 1000 == 0:
             print(f"Iteration: {iter_ctr}, stack size: {len(stk)}")
             print(f"Time: {time.time() - timer}")
@@ -390,7 +387,7 @@ def branch_and_bound_opt_multi_output_v4(V: np.ndarray, iter_limit: int = 400000
         if iter_ctr > iter_limit:
             break
         iter_ctr += 1
-        N = stk.pop()
+
         new_nodes = find_new_nodes(N, vcubes, ccubes_by_size)
 
         #print(f"Iteration problem vector: {N.pm}")
@@ -409,5 +406,6 @@ def branch_and_bound_opt_multi_output_v4(V: np.ndarray, iter_limit: int = 400000
     for cube in N_best.cube_set:
         print(cube)
     print(n0)
+    print("Total time: {}".format(time.time() - elapsed_timer))
     Ks = convert_cube_pairs_to_SEMs(N_best.cube_set, nv, nc, m)
     return Ks
