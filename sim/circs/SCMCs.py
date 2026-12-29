@@ -141,20 +141,20 @@ class C_FSM_SYNC(SeqCirc):
         return T
 
     #For Bernoulli DV model
-    #def get_PTM_steady_state(self, pi):
-    #    #pi is the steady state probability vector
-    #    s0 = self.d
-    #    assert len(pi) == self.ns
-    #    M = sp.Matrix.zeros(4, 4)
-    #    M[0, 0] = 1
-    #    M[3, 3] = 1
-    #    M[1, 0] = sum(pi[s0:self.ns-1])
-    #    M[2, 0] = sum(pi[1:s0+1])
-    #    M[1, 1] = pi[self.ns-1] #sd
-    #    M[2, 2] = pi[0]
-    #    M[1, 3] = sum(pi[0:s0])
-    #    M[2, 3] = sum(pi[s0+1:self.ns])
-    #    return M
+    def get_PTM_steady_state(self, pi):
+        #pi is the steady state probability vector
+        s0 = self.d
+        assert len(pi) == self.ns
+        M = sp.Matrix.zeros(4, 4)
+        M[0, 0] = 1
+        M[3, 3] = 1
+        M[1, 0] = sum(pi[s0:self.ns-1])
+        M[2, 0] = sum(pi[1:s0+1])
+        M[1, 1] = pi[self.ns-1] #sd
+        M[2, 2] = pi[0]
+        M[1, 3] = sum(pi[0:s0])
+        M[2, 3] = sum(pi[s0+1:self.ns])
+        return M
     
     def correct(self, parr):
         return parr

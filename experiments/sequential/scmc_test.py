@@ -10,10 +10,12 @@ from CAP.seq_CAP import get_steady_state
 from sim.datasets import beta_pdf
 from sim.Util import BMSE
 from sim.circs.SCMCs import *
+import time
 
 def sim_fsm_sync():
     """Simulation of FSM synchronizers with respect to depth d"""
-
+    time_start = time.time()
+    
     num_sccs = 100
     sccs = np.linspace(-1, 1, num_sccs)
     px = 0.5
@@ -21,7 +23,7 @@ def sim_fsm_sync():
     w = 12
     N = 2048
     d_abdellatef = 2
-    for d in range(1, 2):
+    for d in range(1, 4):
         print("Depth={}".format(d))
         input_sccs = []
         output_sccs = []
@@ -47,21 +49,23 @@ def sim_fsm_sync():
             output_scc = scc_mat(bs_mat_sync)[0, 1]
             output_sccs.append(output_scc)
 
-            if d == 1:
+            #if d == 1:
                 #Also simulate the Abdellatef design using depth = 3 from their paper
-                bs_mat_out_abdellatef = fsm_reco_abdellatef(bs_mat_out[0, :], bs_mat_out[1, :], d_abdellatef, d_abdellatef)
-                output_scc_abdellatef = scc_mat(bs_mat_out_abdellatef)[0, 1]
-                output_sccs_abdellatef.append(output_scc_abdellatef)
+                #bs_mat_out_abdellatef = fsm_reco_abdellatef(bs_mat_out[0, :], bs_mat_out[1, :], d_abdellatef, d_abdellatef)
+                #output_scc_abdellatef = scc_mat(bs_mat_out_abdellatef)[0, 1]
+                #output_sccs_abdellatef.append(output_scc_abdellatef)
         if d == 1:      
             plt.scatter(sccs, input_sccs, label="Input SCC")
-            plt.scatter(sccs, output_sccs_abdellatef, label="Output SCC Abdellatef depth={}".format(d_abdellatef))
+            #plt.scatter(sccs, output_sccs_abdellatef, label="Output SCC Abdellatef depth={}".format(d_abdellatef))
 
         plt.scatter(sccs, output_sccs, label="Output SCC depth={}".format(d))
-    plt.title("Input SCC vs Output SCC")
-    plt.xlabel("Test SCC")
-    plt.ylabel("Output SCC")
-    plt.legend()
-    plt.show()
+    print("Simulation completed in {} seconds".format(time.time() - time_start))
+    
+    #plt.title("Input SCC vs Output SCC")
+    #plt.xlabel("Test SCC")
+    #plt.ylabel("Output SCC")
+    #plt.legend()
+    #plt.show()
 
 def sim_fsm_sync_px_sweep():
     """Simulation of FSM synchronizers but sweep over a range of px and py values"""
@@ -136,16 +140,23 @@ def test_CAP_fsm_sync():
     sccs = np.linspace(-1, 1, num_sccs)
     px = 0.5
     py = 0.5
+
+    #This part does not belong to CAP so it is not included in timing analysis
+    ptms = []
     for d in range(1, 4):
 
         #NOTE: A lot of this code can be moved to the final seq-CAP implementation
         print("Depth={}".format(d))
-        output_sccs = []
         circ = C_FSM_SYNC(d)
         dv = np.array(sp.symbols('v0 v1 v2 v3', real=True, nonneg=True))
         T = circ.get_T(dv)
         pi = get_steady_state(T, vars=dv)
         ptm = circ.get_PTM(pi)
+        ptms.append(ptm)
+
+    time_start = time.time()
+    for d, ptm in enumerate(ptms):
+        output_sccs = []
         for scc in sccs:
 
             #Switching to numeric evaluation here because it's more efficient
@@ -157,7 +168,8 @@ def test_CAP_fsm_sync():
         if d == 1:
             plt.plot(sccs, sccs, label="Input SCC")
         plt.plot(sccs, output_sccs, label="Output SCC depth={}".format(d))
-        print(output_sccs)
+        #print(output_sccs)
+    print("Analysis completed in {} seconds".format(time.time() - time_start))
     plt.title("Input SCC vs Output SCC")
     plt.xlabel("Test SCC")
     plt.ylabel("Output SCC")

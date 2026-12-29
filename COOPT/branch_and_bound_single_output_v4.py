@@ -338,7 +338,7 @@ def find_new_nodes(node: Node, vcubes: list[Cube], ccubes_by_size: dict) -> list
 
     N = 10  # You can adjust this value as needed or make it a parameter
     # Sort by score (which is -score in the heap), so smallest negative is best (i.e., highest real score)
-    top_cubes = sorted(pq._heap, key=lambda x: x[0])[:N]
+    top_cubes = sorted(pq._heap, key=lambda x: x[0])
     top_nodes = []
     for _, _, cube_pair in top_cubes:
         new_node = copy.copy(node)
@@ -358,6 +358,7 @@ def branch_and_bound_opt_multi_output_v4(V: np.ndarray, iter_limit: int = 400000
     N_best = Node(initial_pm, [], nv, nc, m)
     n0 = np.inf
     stk = [N, ]
+    next_stk = []
 
     vcubes = get_unique_cubes(nv)
     ccubes = get_unique_cubes(nc)
@@ -374,7 +375,18 @@ def branch_and_bound_opt_multi_output_v4(V: np.ndarray, iter_limit: int = 400000
     iter_ctr = 0
     timer = time.time()
     elapsed_timer = time.time()
-    while stk != []:
+
+    BEAM_WIDTH = 10
+    current_depth = 0
+    while stk != [] or next_stk != []:
+
+        if stk == []:
+            print(f"Solution depth: {current_depth}")
+            next_stk = sorted(next_stk, key=lambda x: -x.lit_count)[:min(BEAM_WIDTH, len(next_stk))]
+            stk = copy.copy(next_stk)
+            next_stk = []
+            current_depth += 1
+
         N = stk.pop(0) #stk.pop() --> DFS. stk.pop(0) --> BFS
         if N.cube_key_set in seen: #same cube set reached in a different order: identical subtree
             continue
@@ -400,7 +412,7 @@ def branch_and_bound_opt_multi_output_v4(V: np.ndarray, iter_limit: int = 400000
                     N_best = N_new
                     print(f"New best: {n0} at iteration {iter_ctr}")
                 else:
-                    stk.append(N_new)
+                    next_stk.append(N_new)
 
     #print the result
     for cube in N_best.cube_set:

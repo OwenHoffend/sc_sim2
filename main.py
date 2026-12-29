@@ -36,4 +36,15 @@ from CAP.unit_tests.A_matrix_tests import *
 
 if __name__ == "__main__":
     #joint_area_example_DV_based()
-    COOPT_example_3output()
+    xor_and_example_dissertation_large_font()
+    #test_CAP_fsm_sync()
+    #sim_fsm_sync()
+
+    #d = 1
+    #print("Depth={}".format(d))
+    #circ = C_FSM_SYNC(d)
+    #dv = np.array(sp.symbols('v00 v01 v10 v11', real=True, nonneg=True))
+    #T = circ.get_T(dv)
+    #pi = get_steady_state(T, vars=dv)
+    #print(T)
+    #print(pi)
